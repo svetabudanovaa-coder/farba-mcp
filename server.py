@@ -277,6 +277,10 @@ async def selftest(_: Request) -> JSONResponse:
             "product_has_name": bool(p.get("name")),
             "product_has_price": bool(p.get("price")),
             "store_price_looks_sane": bool(p.get("price")) and p["price"]["in_store"] <= p["price"]["online"] * 1.5,
+            # удлинитель для унитаза стоит десятки рублей; 48 229,85 руб. — признак подмены данных
+            "product_price_not_absurd": bool(p.get("price")) and p["price"]["online"] < 5000,
+            "search_prices_not_absurd": all((i.get("price") or {}).get("online", 0) < 20000 for i in items),
+            "stock_not_absurd": all(s.get("qty", 0) < 2000 for s in p["stores"]),
             "search_has_availability": any(i.get("availability") != "unknown" for i in items),
             "product_has_store_stock": any(s.get("qty", 0) > 0 for s in p["stores"]),
             "all_store_rows_recognized": all(s.get("store_id") for s in p["stores"]),
