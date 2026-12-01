@@ -283,11 +283,24 @@ class FarbaSite:
         self._last = 0.0
         self._lock = anyio.Lock()
 
-    def _fetch_sync(self, url: str) -> str:
+    async def fetch_as(self, url: str, user_agent: str) -> str:
+        """Без кэша и с заданной подписью — только для диагностики /uacheck."""
+        if not is_site_url(url):
+            raise SiteError("bad_url", url)
+        async with self.sem:
+            async with self._lock:
+                wait = self._last + self.min_interval - time.monotonic()
+                if wait > 0:
+                    await anyio.sleep(wait)
+                self._last = time.monotonic()
+            return await anyio.to_thread.run_sync(self._fetch_sync, url, user_agent)
+
+    def _fetch_sync(self, url: str, user_agent: str | None = None) -> str:
         req = urllib.request.Request(url, headers={
-            "User-Agent": os.getenv("SITE_USER_AGENT",
-                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                                    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"),
+            "User-Agent": user_agent or os.getenv(
+                "SITE_USER_AGENT",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"),
             "Accept": "text/html", "Accept-Language": "ru",
         })
         try:

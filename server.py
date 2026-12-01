@@ -292,8 +292,46 @@ async def selftest(_: Request) -> JSONResponse:
     return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
 
+UA_TESTS = [
+    ("Обычный браузер Chrome",
+     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"),
+    ("Подпись нашего бота FarbaAIConsultant", "Mozilla/5.0 (compatible; FarbaAIConsultant/1.0; +https://farba.md)"),
+    ("Граббер python-requests", "python-requests/2.32.3"),
+    ("Граббер curl", "curl/8.5.0"),
+    ("Граббер Scrapy", "Scrapy/2.11.2 (+https://scrapy.org)"),
+    ("Выдуманный бот", "Mozilla/5.0 (compatible; PriceWatchBot/3.1; +https://example.com/bot)"),
+]
+
+
+@server.custom_route("/uacheck", methods=["GET"])
+async def uacheck(_: Request) -> JSONResponse:
+    """Один и тот же товар с разными подписями (User-Agent): кому сайт отдаёт другие цены."""
+    from farba_site import parse_product
+    url = os.getenv("UACHECK_PRODUCT", "https://farba.md/plintus-napolnyj-siena--814-up20-sht-dub-jevora-80mm.html")
+    rows = []
+    for label, ua in UA_TESTS:
+        row: dict[str, Any] = {"подпись": label, "user_agent": ua}
+        try:
+            p = parse_product(await site.fetch_as(url, ua), url)
+            row["цена_в_магазине"] = (p.get("price") or {}).get("in_store")
+            row["цена_на_сайте"] = (p.get("price") or {}).get("online")
+            row["остатки"] = {s["store_name"]: s["qty"] for s in p["stores"] if s.get("store_id")}
+        except Exception as e:  # noqa: BLE001
+            row["ошибка"] = f"{type(e).__name__}: {e}"
+        rows.append(row)
+    base = rows[0].get("цена_в_магазине")
+    for r in rows:
+        price = r.get("цена_в_магазине")
+        r["данные"] = ("нет ответа" if price is None or base is None else
+                       "как у браузера" if abs(price - base) < 0.01 else
+                       f"ПОДМЕНЕНЫ (×{price / base:.1f})")
+    fake = [r["подпись"] for r in rows if str(r["данные"]).startswith("ПОДМЕНЕНЫ")]
+    return JSONResponse({"товар": url, "итог": ("подмена для: " + ", ".join(fake)) if fake else "подмены нет ни для одной подписи",
+                         "проверки": rows}, headers={"Cache-Control": "no-store"})
+
+
 class BearerAuth:
-    OPEN = ("/health", "/selftest")
+    OPEN = ("/health", "/selftest", "/uacheck")
 
     def __init__(self, app, token: str) -> None:
         self.app, self.token = app, token.encode()
